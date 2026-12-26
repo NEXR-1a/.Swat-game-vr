@@ -1,0 +1,60 @@
+name: Quest APK
+on:
+  push:
+    branches: [phase8]
+
+env:
+  GODOT: 4.6.3
+  VENDORS: 5.1.0-stable
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+
+      - name: Godot, templates, OpenXR plugin
+        run: |
+          B=https://github.com/godotengine/godot-builds/releases/download/$GODOT-stable
+          curl -fsSLO $B/Godot_v$GODOT-stable_linux.x86_64.zip
+          curl -fsSLO $B/Godot_v$GODOT-stable_export_templates.tpz
+          unzip -q Godot_v$GODOT-stable_linux.x86_64.zip -d "$RUNNER_TEMP"
+          echo "BIN=$RUNNER_TEMP/Godot_v$GODOT-stable_linux.x86_64" >> "$GITHUB_ENV"
+          T=~/.local/share/godot/export_templates/$GODOT.stable
+          mkdir -p $T && unzip -qj Godot_v$GODOT-stable_export_templates.tpz -d $T
+          curl -fsSLo vendors.zip https://github.com/GodotVR/godot_openxr_vendors/releases/download/$VENDORS/godotopenxrvendorsaddon.zip
+          unzip -q vendors.zip -d "$RUNNER_TEMP/vendors"
+          mkdir -p addons && cp -r "$RUNNER_TEMP/vendors/asset/addons/godotopenxrvendors" addons/
+          rm -f vendors.zip Godot_v*.zip Godot_v*.tpz
+
+      - name: Android SDK and test signing key
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.keystore" -alias ne3ob -keyalg RSA -keysize 2048 -validity 10000 -storepass temporary123 -keypass temporary123 -dname CN=NE3OB
+          {
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$RUNNER_TEMP/test.keystore"
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_USER=ne3ob"
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=temporary123"
+          } >> "$GITHUB_ENV"
+          mkdir -p ~/.config/godot
+          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' "$ANDROID_HOME" "$JAVA_HOME" > ~/.config/godot/editor_settings-${GODOT%.*}.tres
+
+      - name: Export APK
+        run: |
+          mkdir -p build
+          "$BIN" --headless --import || "$BIN" --headless --import
+          "$BIN" --headless --install-android-build-template --export-release Quest build/ne3ob.apk
+
+      - name: Check APK
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          test -s build/ne3ob.apk
+          "$BT/apksigner" verify build/ne3ob.apk
+          unzip -l build/ne3ob.apk | grep libopenxr_loader.so
+          "$BT/aapt2" dump xmltree build/ne3ob.apk --file AndroidManifest.xml | grep -iE "headtracking|handtracking|supportedDevices|quest"
+
+      - uses: actions/upload-artifact@v4
+        with: { name: ne3ob-quest-apk, path: build/ne3ob.apk }
