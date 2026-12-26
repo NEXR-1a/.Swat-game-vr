@@ -1,0 +1,28 @@
+name: Tests
+on:
+  push:
+  workflow_dispatch:
+
+env:
+  GODOT: 4.6.3
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Godot
+        run: |
+          curl -fsSLO https://github.com/godotengine/godot-builds/releases/download/$GODOT-stable/Godot_v$GODOT-stable_linux.x86_64.zip
+          unzip -q Godot_v$GODOT-stable_linux.x86_64.zip -d "$RUNNER_TEMP"
+          rm Godot_v$GODOT-stable_linux.x86_64.zip
+          echo "BIN=$RUNNER_TEMP/Godot_v$GODOT-stable_linux.x86_64" >> "$GITHUB_ENV"
+      - name: Import
+        run: '"$BIN" --headless --import || "$BIN" --headless --import'
+      - name: Run tests
+        shell: bash
+        run: |
+          timeout 900 "$BIN" --headless --xr-mode off --fixed-fps 60 res://tests/test.tscn 2>&1 | tee test.log
+          grep -q "^failures: 0" test.log
+          ! grep -qE "SCRIPT ERROR|Parse Error" test.log
